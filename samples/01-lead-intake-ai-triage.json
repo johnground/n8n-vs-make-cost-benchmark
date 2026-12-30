@@ -1,0 +1,90 @@
+{
+  "name": "01 - Lead Intake AI Triage (SlipSpace Starter Kit)",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "lead-intake", "responseMode": "lastNode" },
+      "id": "node-webhook",
+      "name": "Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "a1", "name": "company", "value": "={{ $json.body.company || 'Unknown' }}", "type": "string" },
+            { "id": "a2", "name": "email", "value": "={{ $json.body.email || '' }}", "type": "string" },
+            { "id": "a3", "name": "message", "value": "={{ $json.body.message || '' }}", "type": "string" }
+          ]
+        }
+      },
+      "id": "node-normalize",
+      "name": "Normalize Lead Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', response_format: { type: 'json_object' }, messages: [{ role: 'system', content: 'Classify lead urgency as high, medium, or low and return JSON {priority, summary}.' }, { role: 'user', content: $json.company + ': ' + $json.message }] }) }}"
+      },
+      "id": "node-llm",
+      "name": "AI Lead Classifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices?.[0]?.message?.content || '{}';\nconst parsed = JSON.parse(raw);\nreturn [{ json: { ...$('Normalize Lead Fields').first().json, priority: parsed.priority || 'low', summary: parsed.summary || '' } }];"
+      },
+      "id": "node-parse",
+      "name": "Parse AI JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{ $json.priority }}", "operation": "equals", "value2": "high" }]
+        }
+      },
+      "id": "node-if",
+      "name": "Is High Priority",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEAM_ALERT_WEBHOOK_URL || 'https://example.invalid/replace-with-slack-webhook' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'High-priority lead: ' + $json.company + ' (' + $json.email + ') - ' + $json.summary }) }}"
+      },
+      "id": "node-alert",
+      "name": "Send Priority Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 220]
+    }
+  ],
+  "connections": {
+    "Lead Webhook": { "main": [[{ "node": "Normalize Lead Fields", "type": "main", "index": 0 }]] },
+    "Normalize Lead Fields": { "main": [[{ "node": "AI Lead Classifier", "type": "main", "index": 0 }]] },
+    "AI Lead Classifier": { "main": [[{ "node": "Parse AI JSON", "type": "main", "index": 0 }]] },
+    "Parse AI JSON": { "main": [[{ "node": "Is High Priority", "type": "main", "index": 0 }]] },
+    "Is High Priority": { "main": [[{ "node": "Send Priority Alert", "type": "main", "index": 0 }], []] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false }
+}
